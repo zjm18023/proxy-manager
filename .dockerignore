@@ -7,3 +7,9 @@ __pycache__
 .git
 docs
 *.png
+dist
+.ccgui
+.env
+backups
+proxy-manager-baota.zip
+proxy-manager-baota.zip.sha256

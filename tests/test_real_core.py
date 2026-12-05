@@ -92,6 +92,16 @@ def test_real_mihomo_refresh_filter_select_proxy_and_reject(tmp_path, monkeypatc
                 await manager.commit(invalid)
             assert store.state["subscriptions"][0]["nodes"][0]["type"] == "http"
             assert (await core.request("GET", "/proxies/OUTBOUND"))["now"] == us["core_name"]
+            # LAN access can be anonymous while the source allowlist still applies.
+            await manager.save_settings(store.state["settings"] | {
+                "allow_lan":True, "allowed_ips":["127.0.0.1/32"]})
+            async with httpx.AsyncClient(proxy=f"http://127.0.0.1:{proxy_port}", trust_env=False) as client:
+                assert (await client.get("http://probe.invalid/anonymous", timeout=5)).status_code == 204
+            await manager.save_settings(store.state["settings"] | {"allowed_ips":["192.0.2.1/32"]})
+            async with httpx.AsyncClient(proxy=f"http://127.0.0.1:{proxy_port}", trust_env=False) as client:
+                with pytest.raises(httpx.HTTPError):
+                    await client.get("http://probe.invalid/disallowed-source", timeout=5)
+            await manager.save_settings(store.state["settings"] | {"allowed_ips":["127.0.0.1/32"]})
             # Proxy authentication applies to the shared application-facing entry.
             await manager.save_settings(store.state["settings"] | {
                 "proxy_username":"route-test", "proxy_password":"route-test-proxy-password"})
@@ -100,6 +110,9 @@ def test_real_mihomo_refresh_filter_select_proxy_and_reject(tmp_path, monkeypatc
             authenticated_proxy = f"http://route-test:route-test-proxy-password@127.0.0.1:{proxy_port}"
             async with httpx.AsyncClient(proxy=authenticated_proxy, trust_env=False) as client:
                 assert (await client.get("http://probe.invalid/authenticated", timeout=5)).status_code == 204
+            await manager.save_settings(store.state["settings"] | {"proxy_username":"", "proxy_password":""})
+            async with httpx.AsyncClient(proxy=f"http://127.0.0.1:{proxy_port}", trust_env=False) as client:
+                assert (await client.get("http://probe.invalid/authentication-disabled", timeout=5)).status_code == 204
             await manager.save_settings(store.state["settings"] | {"excluded_regions":["HK", "JP", "US"]})
             assert store.state["selected"] == "AUTO"
             async with httpx.AsyncClient(proxy=authenticated_proxy, trust_env=False) as client:

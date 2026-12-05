@@ -113,8 +113,10 @@ class Settings(Payload):
             raise ValueError("代理账号不能包含冒号或换行，密码不能包含换行")
         if bool(self.proxy_username) != bool(self.proxy_password):
             raise ValueError("代理账号和密码需要同时填写")
-        if self.allow_lan and (not self.proxy_username or len(self.proxy_password) < 10 or not self.allowed_ips):
-            raise ValueError("允许其他机器连接时，请设置代理账号、至少 10 位密码和允许访问的 IP")
+        if self.allow_lan and not self.allowed_ips:
+            raise ValueError("允许其他机器连接时，请填写允许访问的 IP 或网段")
+        if self.allow_lan and self.proxy_username and len(self.proxy_password) < 10:
+            raise ValueError("启用代理账号认证时，代理密码至少需要 10 位")
         return self
 
 
@@ -165,7 +167,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             origin = request.headers.get("origin")
             if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
-                return JSONResponse({"detail": "请从管理页面内进行操作"}, status_code=403)
+                return JSONResponse({"detail": "当前访问地址校验未通过，请重新打开管理页面；若仍无法操作，请联系管理员检查域名和 HTTPS 配置"}, status_code=403)
             length = request.headers.get("content-length", "0")
             if not length.isdigit() or int(length) > 32_768:
                 return JSONResponse({"detail": "请求内容过大"}, status_code=413)

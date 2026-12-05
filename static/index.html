@@ -9,9 +9,9 @@
   <title>红嘴鸥代理服务</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/network.css?v=20261015-hongzuiou-r1">
-  <link rel="stylesheet" href="/static/compact.css?v=20261015-hongzuiou-r1">
+  <link rel="stylesheet" href="/static/compact.css?v=20261204-proxy-address">
   <script src="/static/effects.js?v=20261015-hongzuiou-r1" defer></script>
-  <script src="/static/app.js?v=20261015-hongzuiou-r1" defer></script>
+  <script src="/static/app.js?v=20261205-optional-proxy-auth" defer></script>
 </head>
 <body>
   <a href="#main" class="skip">跳到主要内容</a>
@@ -55,6 +55,14 @@
           <div class="summary-mode"><span id="compact-mode" class="mode-badge">正在获取模式</span><span id="compact-tier" class="badge" hidden></span></div>
           <div class="summary-health"><span id="compact-health">等待检测</span><strong id="compact-latency">—</strong></div>
           <button class="quiet summary-details" data-action="open-connection" aria-haspopup="dialog">连接详情<span class="icon icon-arrow" aria-hidden="true"></span></button>
+        </section>
+        <section class="proxy-access" aria-labelledby="proxy-access-title">
+          <div class="proxy-access-heading"><div><h2 id="proxy-access-title">应用代理地址</h2><p>填入应用的代理设置，切换节点后地址不变。</p></div><a href="#settings">连接设置<span class="icon icon-arrow" aria-hidden="true"></span></a></div>
+          <div class="proxy-access-addresses">
+            <div class="proxy-access-address"><div><span>HTTP 代理</span><code id="http-proxy-address"></code></div><button type="button" data-action="copy-http" aria-label="复制 HTTP 代理地址"><span class="icon icon-copy" aria-hidden="true"></span>复制</button></div>
+            <div class="proxy-access-address"><div><span>SOCKS5 代理</span><code id="socks5-proxy-address"></code></div><button type="button" data-action="copy-socks5" aria-label="复制 SOCKS5 代理地址"><span class="icon icon-copy" aria-hidden="true"></span>复制</button></div>
+          </div>
+          <p class="proxy-access-note">以上地址适用于与代理服务同一台机器上的应用。其他机器连接时，将 <code>127.0.0.1</code> 换为代理服务所在机器的 IP，并在“连接设置”中开启访问、填写允许的 IP；代理账号和密码可选。<span id="proxy-auth-note"></span></p>
         </section>
         <div id="content" aria-live="polite"><div class="loading-workspace" aria-label="正在加载"><i></i><i></i><i></i></div></div>
         <footer><span><span class="footer-mark" aria-hidden="true"></span>红嘴鸥代理服务</span><span id="footer-address">HTTP / SOCKS5</span></footer>
