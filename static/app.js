@@ -227,7 +227,7 @@ function renderSummary() {
   $("#connection-summary").dataset.status = stage.dataset.status;
   $("#connection-summary").dataset.busy = stage.dataset.busy;
   $("#route-destination").textContent = current?.region_name || "等待节点";
-  $("#route-entry").textContent = `127.0.0.1:${state.settings.proxy_port}`;
+  $("#route-entry").textContent = proxyAddress();
   $("#network-caption").textContent = `${new Set(candidates.filter((n) => n.region !== "OTHER").map((n) => n.region)).size} 个已识别地区`;
   if (lastExit !== null && lastExit !== state.current_node) {
     stage.classList.remove("switching"); void stage.offsetWidth; stage.classList.add("switching");
@@ -240,9 +240,12 @@ function renderSummary() {
   $("#sidebar-status").textContent = state.core.running ? "代理服务运行中" : "代理服务未就绪";
   $("#core-dot").classList.toggle("running", state.core.running);
   $("#last-sync").textContent = `更新于 ${new Date().toLocaleTimeString("zh-CN", {hour12:false})}`;
-  $("#footer-address").textContent = `本机入口 127.0.0.1:${state.settings.proxy_port}`;
-  $("#http-proxy-address").textContent = `http://127.0.0.1:${state.settings.proxy_port}`;
-  $("#socks5-proxy-address").textContent = `socks5://127.0.0.1:${state.settings.proxy_port}`;
+  $("#footer-address").textContent = `代理入口 ${proxyAddress()}`;
+  $("#http-proxy-address").textContent = `http://${proxyAddress()}`;
+  $("#socks5-proxy-address").textContent = `socks5://${proxyAddress()}`;
+  $("#proxy-access-note-text").textContent = state.proxy_address.host === "127.0.0.1"
+    ? "以上地址供本机应用使用；其他机器或 Docker 容器请使用服务器内网入口，并在“连接设置”中允许对应来源。"
+    : "同一服务器上的应用和普通 Docker 容器可使用以上入口，请在“连接设置”中允许对应来源。代理账号和密码可选。";
   $("#proxy-auth-note").textContent = state.settings.proxy_username ? " 已设置代理认证，复制地址时会包含代理账号和密码。" : "";
   const warning = $("#core-warning");
   warning.hidden = state.core.running;
@@ -363,15 +366,19 @@ function renderFilters() {
   });
 }
 
+function proxyAddress() {
+  return `${state.proxy_address.host}:${state.proxy_address.port}`;
+}
+
 function endpoint(scheme) {
   const settings = state.settings;
   const auth = settings.proxy_username ? `${encodeURIComponent(settings.proxy_username)}:${encodeURIComponent(settings.proxy_password)}@` : "";
-  return `${scheme}://${auth}127.0.0.1:${settings.proxy_port}`;
+  return `${scheme}://${auth}${proxyAddress()}`;
 }
 
 function renderSettings() {
   const s = state.settings;
-  $("#content").innerHTML = `<div class="layout-split"><section class="panel"><div class="panel-head"><div><h2>代理入口与更新</h2><p>HTTP 和 SOCKS5 共用同一端口，应用切换出口时无需修改地址。</p></div></div><form id="settings-form" class="panel-body"><div class="form-grid"><div><label for="proxy-port">代理端口</label><input type="number" id="proxy-port" value="${s.proxy_port}" min="1024" max="65535" required></div><div><label for="refresh-hours">订阅更新间隔（小时）</label><input type="number" id="refresh-hours" value="${s.refresh_hours}" min="1" max="720" required></div></div><div class="form-block"><label for="test-url">连通性检测地址</label><input type="url" id="test-url" value="${escapeHtml(s.test_url)}" required><p>以 HTTP 200 / 204 为成功。检测可达不代表特定应用一定接受该节点。</p></div><div class="form-block"><label for="test-interval">自动检测间隔（秒）</label><input type="number" id="test-interval" value="${s.test_interval}" min="60" max="86400" required></div><div class="form-block"><label class="check-row"><input type="checkbox" id="allow-lan" ${s.allow_lan ? "checked" : ""}>允许其他机器连接此代理</label><p>开启后需填写允许访问的 IP。账号和密码同时留空时无需认证；填写账号时，密码至少 10 位。管理页面的访问地址由启动配置决定。</p></div><div class="form-grid"><div><label for="proxy-username">代理账号（可选）</label><input id="proxy-username" value="${escapeHtml(s.proxy_username)}" maxlength="80" autocomplete="off"></div><div><label for="proxy-password">代理密码（可选）</label><input type="password" id="proxy-password" value="${escapeHtml(s.proxy_password)}" maxlength="128" autocomplete="off"></div></div><div class="form-block"><label for="allowed-ips">允许访问的 IP / 网段</label><textarea id="allowed-ips" placeholder="每行一个，例如 192.168.1.0/24">${escapeHtml(s.allowed_ips.join("\n"))}</textarea><p>仅在允许其他机器连接时生效。Docker 部署时，请填写实际 Docker 网关或应用容器的来源 IP / 网段。</p></div><div class="form-bottom"><p id="dirty-note">保存后立即生效。</p><button type="submit" class="primary">保存并应用设置</button></div></form></section><aside><section class="panel"><div class="panel-body"><h2>连接你的应用</h2><p class="muted">将以下地址填入应用的代理设置。</p>${["http","socks5"].map((scheme) => `<div class="code-box"><code>${scheme}://${s.proxy_username ? "账号:密码@" : ""}127.0.0.1:${s.proxy_port}</code><button data-action="copy-${scheme}">复制</button></div>`).join("")}<p class="field-note">账号和密码均留空时，应用只需填写代理地址；设置认证后，复制地址会包含账号与密码。跨机器连接时，将 127.0.0.1 换为代理服务所在机器的地址。</p></div></section><section class="panel"><div class="panel-body"><h2>代理服务</h2><p class="muted">重新启动不会清除订阅或筛选配置，进行中的连接可能中断。</p><button data-action="restart-core">重新启动服务</button></div></section></aside></div>`;
+  $("#content").innerHTML = `<div class="layout-split"><section class="panel"><div class="panel-head"><div><h2>代理入口与更新</h2><p>HTTP 和 SOCKS5 共用同一端口，应用切换出口时无需修改地址。</p></div></div><form id="settings-form" class="panel-body"><div class="form-grid"><div><label for="proxy-port">代理端口</label><input type="number" id="proxy-port" value="${s.proxy_port}" min="1024" max="65535" required></div><div><label for="refresh-hours">订阅更新间隔（小时）</label><input type="number" id="refresh-hours" value="${s.refresh_hours}" min="1" max="720" required></div></div><div class="form-block"><label for="test-url">连通性检测地址</label><input type="url" id="test-url" value="${escapeHtml(s.test_url)}" required><p>以 HTTP 200 / 204 为成功。检测可达不代表特定应用一定接受该节点。</p></div><div class="form-block"><label for="test-interval">自动检测间隔（秒）</label><input type="number" id="test-interval" value="${s.test_interval}" min="60" max="86400" required></div><div class="form-block"><label class="check-row"><input type="checkbox" id="allow-lan" ${s.allow_lan ? "checked" : ""}>允许其他机器连接此代理</label><p>开启后需填写允许访问的 IP。账号和密码同时留空时无需认证；填写账号时，密码至少 10 位。管理页面的访问地址由启动配置决定。</p></div><div class="form-grid"><div><label for="proxy-username">代理账号（可选）</label><input id="proxy-username" value="${escapeHtml(s.proxy_username)}" maxlength="80" autocomplete="off"></div><div><label for="proxy-password">代理密码（可选）</label><input type="password" id="proxy-password" value="${escapeHtml(s.proxy_password)}" maxlength="128" autocomplete="off"></div></div><div class="form-block"><label for="allowed-ips">允许访问的 IP / 网段</label><textarea id="allowed-ips" placeholder="每行一个，例如 192.168.1.0/24">${escapeHtml(s.allowed_ips.join("\n"))}</textarea><p>仅在允许其他机器连接时生效。Docker 部署时，请填写实际 Docker 网关或应用容器的来源 IP / 网段。</p></div><div class="form-bottom"><p id="dirty-note">保存后立即生效。</p><button type="submit" class="primary">保存并应用设置</button></div></form></section><aside><section class="panel"><div class="panel-body"><h2>连接你的应用</h2><p class="muted">将以下地址填入应用的代理设置。</p>${["http","socks5"].map((scheme) => `<div class="code-box"><code>${scheme}://${s.proxy_username ? "账号:密码@" : ""}${escapeHtml(proxyAddress())}</code><button data-action="copy-${scheme}">复制</button></div>`).join("")}<p class="field-note">账号和密码均留空时，应用只需填写代理地址；设置认证后，复制地址会包含账号与密码。请确认应用可访问此入口，并在连接设置中允许对应来源。</p></div></section><section class="panel"><div class="panel-body"><h2>代理服务</h2><p class="muted">重新启动不会清除订阅或筛选配置，进行中的连接可能中断。</p><button data-action="restart-core">重新启动服务</button></div></section></aside></div>`;
   const settingsForm = $("#settings-form");
   const commonFields = $(".form-grid",settingsForm);
   commonFields.classList.add("settings-grid");

@@ -4,9 +4,11 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8787:8787"
-      - "127.0.0.1:7891:7891"
+      - "${PROXY_BIND_IP:-127.0.0.1}:${PROXY_PORT:-7891}:7891"
     environment:
       TZ: Asia/Shanghai
+      PROXY_BIND_IP: "${PROXY_BIND_IP:-127.0.0.1}"
+      PROXY_PORT: "${PROXY_PORT:-7891}"
     volumes:
       - proxy-manager-data:/app/data
     stop_grace_period: 15s

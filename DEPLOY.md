@@ -92,7 +92,13 @@ E:\kaifa_demo\proxy-manager\dist\1.0.0\proxy-manager-1.0.0-linux-amd64.zip.sha25
     test "$(docker compose config --images)" = "proxy-manager:$VERSION"
     docker compose up -d --no-build --pull never
     docker compose ps
-    curl --retry 10 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:8787/api/auth
+    for PROXY_CHECK_ATTEMPT in 1 2 3 4 5 6 7 8 9 10; do
+        if curl -fsS http://127.0.0.1:8787/api/auth; then
+            break
+        fi
+        test "$PROXY_CHECK_ATTEMPT" -lt 10 || exit 1
+        sleep 2
+    done
 )
 ```
 
@@ -221,7 +227,7 @@ curl -sS -i "$MANAGER_ORIGIN/api/login" \
 APP_VERSION=1.0.0.1
 ```
 
-保留现有端口、`FORWARDED_ALLOW_IPS`、`data`、站点和证书。
+保留现有端口、`PROXY_BIND_IP`、`FORWARDED_ALLOW_IPS`、`data`、站点和证书。
 
 **仅旧版 `proxy-manager:local` 首次接入此流程时：** 备份后，将主目录 `compose.yaml` 的 `image` 改为下列内容，并删除 `build: .`；其余设置保留：
 
@@ -242,7 +248,13 @@ image: "proxy-manager:${APP_VERSION:?请在 .env 中填写 APP_VERSION}"
     docker compose up -d --no-build --pull never
     test "$(docker inspect proxy-manager --format '{{.Image}}')" = "$(docker image inspect "proxy-manager:$VERSION" --format '{{.Id}}')"
     docker compose ps
-    curl --retry 10 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:8787/api/auth
+    for PROXY_CHECK_ATTEMPT in 1 2 3 4 5 6 7 8 9 10; do
+        if curl -fsS http://127.0.0.1:8787/api/auth; then
+            break
+        fi
+        test "$PROXY_CHECK_ATTEMPT" -lt 10 || exit 1
+        sleep 2
+    done
     docker compose exec -T proxy-manager /usr/local/bin/mihomo -v
 )
 ```
@@ -269,15 +281,136 @@ image: "proxy-manager:${APP_VERSION:?请在 .env 中填写 APP_VERSION}"
     docker image tag "$(cat "$BACKUP/image-tag.txt")" "$(docker compose config --images)"
     docker compose up -d --no-build --pull never --force-recreate
     docker compose ps
-    curl --retry 10 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:8787/api/auth
+    for PROXY_CHECK_ATTEMPT in 1 2 3 4 5 6 7 8 9 10; do
+        if curl -fsS http://127.0.0.1:8787/api/auth; then
+            break
+        fi
+        test "$PROXY_CHECK_ATTEMPT" -lt 10 || exit 1
+        sleep 2
+    done
 )
 ```
 
 ## 6. 代理设置与日常命令
 
+### 6.1 统一内网代理入口
+
+本服务器已确认 `eth0` 的内网 IPv4 为 `172.18.58.239`。配置一次后，服务器宿主机和普通桥接网络的其他 Docker 项目统一填写 **`http://172.18.58.239:7891`**，无需加入同一 Docker 网络。仅启用内网端口不需要制作新镜像；页面自动显示和复制实际入口的修复需要升级到包含该功能的新镜像。
+
+**第一步：备份当前部署配置。** 在宝塔 → 终端执行：
+
+```bash
+(
+    set -e
+    cd /www/wwwroot/proxy-manager
+    STAMP=$(date +%Y%m%d-%H%M%S)
+    cp -p compose.yaml "compose.yaml.before-intranet-$STAMP"
+    cp -p .env ".env.before-intranet-$STAMP"
+    printf '配置备份后缀：before-intranet-%s\n' "$STAMP"
+)
+```
+
+**第二步：设置统一入口。** 宝塔 → 文件，编辑主目录 `/www/wwwroot/proxy-manager/compose.yaml`，只将 `services.proxy-manager.ports` 中代理端口的那一行改为：
+
+```yaml
+      - "${PROXY_BIND_IP:-127.0.0.1}:${PROXY_PORT:-7891}:7891"
+```
+
+为使页面的地址与实际入口一致，在同一服务已有的 `environment` 下新增以下两项，保留其他环境变量：
+
+```yaml
+      PROXY_BIND_IP: "${PROXY_BIND_IP:-127.0.0.1}"
+      PROXY_PORT: "${PROXY_PORT:-7891}"
+```
+
+页面通过这两项显示宿主机入口，不使用管理域名或容器内部端口代替应用代理地址。首次接入这项展示修复时，按第 5 节升级镜像后再应用配置；重新制作的新版本上传包会包含上述环境变量。
+
+保留管理端口的 `127.0.0.1` 映射、镜像、启动参数、数据挂载与其他设置。在同目录 `.env` 新增或更新下面这一项，不删除其他变量：
+
+```dotenv
+PROXY_BIND_IP=172.18.58.239
+```
+
+代理宿主机端口继续使用已有 `PROXY_PORT`，未设置时为 `7891`。`PROXY_BIND_IP` 由 Compose 读取；不会从管理页面修改宿主机端口发布。若以后更换服务器，先用 `ip -4 -brief address show scope global` 确认实际网卡的内网 IP，不照抄 Docker 网桥地址。
+
+**第三步：设置代理允许来源。** 通过原 HTTPS 管理域名打开“连接设置 → 其他机器访问与认证”：
+
+- 勾选“允许其他机器连接此代理”。
+- 代理账号和密码都留空，供同一服务器上的应用免认证使用；不要清空管理页面登录密码。
+- 保留已有允许条目，新增 `172.16.0.0/12`。当前已确认的 Docker 网段 `172.17.0.0/16`、`172.19.0.0/16`、`172.20.0.0/16`、`172.21.0.0/16` 均在其中，无需逐个添加。该范围是通用内网范围，不专属于 Docker；自定义到 `10.*` 或 `192.168.*` 的来源需另外允许实际网段。
+- 点击“保存并应用设置”。
+
+仅绑定内网 IP 不能代替来源限制：保留云安全组对公网 `7891` 的拒绝，并检查是否已有“全部端口”放行规则。服务器防火墙应仅允许本机与所需 Docker 来源访问该端口；Docker 发布端口流量可能绕过 UFW 普通入站规则，iptables 环境需在 `DOCKER-USER` 等实际经过的过滤链检查。不要把允许列表设为 `0.0.0.0/0`，也不要将代理端口发布到 `0.0.0.0`。[Docker 防火墙说明](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
+
+**第四步：应用并核对端口。** 下列命令只重建本项目容器，现有连接会短暂中断；不重启 Docker 服务，不删除数据：
+
+```bash
+(
+    set -e
+    cd /www/wwwroot/proxy-manager
+    docker compose config --quiet
+    docker compose up -d --no-build --pull never
+    docker port proxy-manager 7891/tcp
+    docker compose ps
+    for PROXY_CHECK_ATTEMPT in 1 2 3 4 5 6 7 8 9 10; do
+        if curl -fsS http://127.0.0.1:8787/api/auth; then
+            break
+        fi
+        test "$PROXY_CHECK_ATTEMPT" -lt 10 || exit 1
+        sleep 2
+    done
+)
+```
+
+代理端口输出应为 `172.18.58.239:7891`（自定义宿主机端口时核对相应端口）。管理域名继续使用原来的 `127.0.0.1:8787` 反代；若改过 `MANAGER_PORT`，同步替换上面的健康检查端口。仅执行 `docker compose restart` 不会修改端口发布。
+
+**第五步：验证真实应用网络。** 在画布后台将出站代理改为 `http://172.18.58.239:7891`，保存并在平台渠道启用代理，重新读取模型。需要先验证网络时，可在宝塔终端运行下面的临时探测；它复用画布账号容器的网络和现有代理镜像，不下载新镜像、不修改画布配置、不挂载业务数据：
+
+```bash
+(
+    set -e
+    ACCOUNT_CONTAINER=$(docker ps --filter label=com.docker.compose.project=infinite-canvas --filter label=com.docker.compose.service=accounts --format '{{.ID}}')
+    test -n "$ACCOUNT_CONTAINER"
+    test "$(printf '%s\n' "$ACCOUNT_CONTAINER" | wc -l)" -eq 1
+    PROBE_IMAGE=$(docker inspect proxy-manager --format '{{.Image}}')
+    docker run --rm --pull never --network "container:$ACCOUNT_CONTAINER" -e NO_PROXY= -e no_proxy= --entrypoint python "$PROBE_IMAGE" -c '
+import urllib.error
+import urllib.request
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": "http://172.18.58.239:7891", "https": "http://172.18.58.239:7891"}))
+try:
+    response = opener.open("https://api.openai.com/v1/models", timeout=15)
+except urllib.error.HTTPError as error:
+    if error.code != 401:
+        raise
+    print("代理网络与 TLS 连通，上游返回 401；请使用渠道 API Key 完成模型读取验证。")
+else:
+    print("上游响应：", response.status)
+    response.close()
+'
+)
+```
+
+无 API Key 时收到上游 `401` 可验证 CONNECT 和 TLS 链路，不代表渠道鉴权已通过；使用其他平台时以该平台实际读取模型为准。仅查询管理接口成功不能证明代理可用。默认未启用内网入口的部署方法保留在下一节。
+
+**需要回退时：** 将主目录 `.env` 中 `PROXY_BIND_IP` 改回 `127.0.0.1`，执行第四步的 Compose 校验与应用，核对代理发布地址回到 `127.0.0.1:7891`。开启内网入口后，宿主机上的原代理使用方也需改用统一内网地址；管理域名、订阅及数据目录不变。
+
+### 6.2 保持本机入口或使用共享网络
+
 管理页面导入订阅、检测节点后，在“连接设置 → 其他机器访问与认证”中开启允许连接，填写来源允许列表。服务器本机应用经过 Docker 转发，也需要此设置；允许列表加入实际 Docker 网关的 `/32` 地址。代理账号和密码可同时留空，供本机应用免认证使用；需要认证时，填写账号和至少 10 位代理密码。
 
-服务器本机应用使用 `http://127.0.0.1:7891` 或 `socks5://127.0.0.1:7891`；账号密码留空时无需额外认证。仅在页面设置了代理认证时，应用才需要携带对应账号密码。
+查询实际 Docker 网关：在**服务器的宝塔 → 终端**中执行，**任何目录都可以，不需要先切换到项目目录**。该命令按容器名查询网络信息：
+
+```bash
+docker inspect proxy-manager --format '{{range .NetworkSettings.Networks}}{{println .Gateway}}{{end}}'
+```
+
+例如输出 `172.18.0.1`，就在页面的“允许访问的 IP / 网段”中增加 `172.18.0.1/32`，保留原有条目，然后保存设置。使用实际查询结果，不照抄示例；若输出多个网关，按应用实际连接所经网络填写。
+
+直接运行在服务器上的应用，或采用 `network_mode: host` 的应用容器，使用 `http://127.0.0.1:7891` 或 `socks5://127.0.0.1:7891`；账号密码留空时无需额外认证。仅在页面设置了代理认证时，应用才需要携带对应账号密码。若改过宿主机代理端口，将 `7891` 替换为实际端口。
+
+使用 Docker 网桥网络的其他应用容器，其 `127.0.0.1` 指向应用容器自身。将该容器加入与代理服务相同的 Docker 网络后，代理地址填写 `http://proxy-manager:7891`，并在允许列表中加入该应用容器的实际来源 IP / 网段；这里使用容器内代理端口。
+
+**每个项目可单独决定是否使用代理：** 配置并使用上述代理地址的请求，经代理节点出站；未配置代理的项目通常直接出站。当前模式由应用主动连接 HTTP / SOCKS5 代理入口，不会自动接管整台服务器的出站流量。如果应用继承了 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 等代理环境变量，或服务器另有系统代理、透明代理设置，则即使应用页面没有填写代理，也可能经过代理，需结合这些配置判断。
 
 以下命令先进入 `/www/wwwroot/proxy-manager`：
 

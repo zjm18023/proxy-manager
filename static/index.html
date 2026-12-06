@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/network.css?v=20261015-hongzuiou-r1">
   <link rel="stylesheet" href="/static/compact.css?v=20261204-proxy-address">
   <script src="/static/effects.js?v=20261015-hongzuiou-r1" defer></script>
-  <script src="/static/app.js?v=20261205-optional-proxy-auth" defer></script>
+  <script src="/static/app.js?v=20261206-intranet-entry" defer></script>
 </head>
 <body>
   <a href="#main" class="skip">跳到主要内容</a>
@@ -62,7 +62,7 @@
             <div class="proxy-access-address"><div><span>HTTP 代理</span><code id="http-proxy-address"></code></div><button type="button" data-action="copy-http" aria-label="复制 HTTP 代理地址"><span class="icon icon-copy" aria-hidden="true"></span>复制</button></div>
             <div class="proxy-access-address"><div><span>SOCKS5 代理</span><code id="socks5-proxy-address"></code></div><button type="button" data-action="copy-socks5" aria-label="复制 SOCKS5 代理地址"><span class="icon icon-copy" aria-hidden="true"></span>复制</button></div>
           </div>
-          <p class="proxy-access-note">以上地址适用于与代理服务同一台机器上的应用。其他机器连接时，将 <code>127.0.0.1</code> 换为代理服务所在机器的 IP，并在“连接设置”中开启访问、填写允许的 IP；代理账号和密码可选。<span id="proxy-auth-note"></span></p>
+          <p class="proxy-access-note"><span id="proxy-access-note-text">正在读取代理入口。</span><span id="proxy-auth-note"></span></p>
         </section>
         <div id="content" aria-live="polite"><div class="loading-workspace" aria-label="正在加载"><i></i><i></i><i></i></div></div>
         <footer><span><span class="footer-mark" aria-hidden="true"></span>红嘴鸥代理服务</span><span id="footer-address">HTTP / SOCKS5</span></footer>
@@ -74,7 +74,7 @@
       <div class="drawer-body">
         <section id="drawer-connection" data-drawer-panel="connection" hidden>
         <section class="route-stage" id="route-stage" aria-label="当前代理出口">
-          <div class="route-info"><div class="route-heading"><span class="route-label"><span class="icon icon-signal" aria-hidden="true"></span>当前连接</span><span id="route-mode-badge" class="mode-badge">正在获取模式</span><span id="route-tier-badge" class="badge" hidden></span><span id="route-status" class="connection-state">正在获取状态</span></div><h2 id="route-node">正在连接你的网络</h2><p id="route-source">正在获取出口信息</p><div class="connection-path" aria-label="代理连接路径"><span>你的应用</span><i></i><span class="path-proxy">代理入口</span><i></i><span id="route-destination">等待节点</span></div><div class="route-endpoint"><code id="route-entry">127.0.0.1:7891</code><span class="endpoint-protocol">HTTP / SOCKS5</span><button class="endpoint-copy quiet" data-action="copy-http" aria-label="复制 HTTP 代理地址"><span class="icon icon-copy" aria-hidden="true"></span></button></div></div>
+          <div class="route-info"><div class="route-heading"><span class="route-label"><span class="icon icon-signal" aria-hidden="true"></span>当前连接</span><span id="route-mode-badge" class="mode-badge">正在获取模式</span><span id="route-tier-badge" class="badge" hidden></span><span id="route-status" class="connection-state">正在获取状态</span></div><h2 id="route-node">正在连接你的网络</h2><p id="route-source">正在获取出口信息</p><div class="connection-path" aria-label="代理连接路径"><span>你的应用</span><i></i><span class="path-proxy">代理入口</span><i></i><span id="route-destination">等待节点</span></div><div class="route-endpoint"><code id="route-entry">正在读取代理入口</code><span class="endpoint-protocol">HTTP / SOCKS5</span><button class="endpoint-copy quiet" data-action="copy-http" aria-label="复制 HTTP 代理地址"><span class="icon icon-copy" aria-hidden="true"></span></button></div></div>
           <div class="route-network"><canvas id="network-globe" aria-hidden="true"></canvas><div class="network-label"><span class="network-cross" aria-hidden="true">+</span><span id="network-caption">节点地区分布</span></div><span class="network-footnote">按节点名称识别的地区示意</span></div>
           <div class="scan-line" aria-hidden="true"></div>
         </section>

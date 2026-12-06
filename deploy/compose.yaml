@@ -8,9 +8,11 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MANAGER_PORT:-8787}:8787"
-      - "127.0.0.1:${PROXY_PORT:-7891}:7891"
+      - "${PROXY_BIND_IP:-127.0.0.1}:${PROXY_PORT:-7891}:7891"
     environment:
       TZ: Asia/Shanghai
+      PROXY_BIND_IP: "${PROXY_BIND_IP:-127.0.0.1}"
+      PROXY_PORT: "${PROXY_PORT:-7891}"
     command:
       - python
       - -m

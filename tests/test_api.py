@@ -34,6 +34,28 @@ def test_first_login_sets_password_cookie_and_logout_revokes_it(client):
     assert client.post("/api/login", json={"password":"wrong-password"}).status_code == 401
 
 
+@pytest.mark.parametrize("bind_ip,published_port,expected", [
+    (None, None, {"host":"127.0.0.1", "port":17891}),
+    ("", "", {"host":"127.0.0.1", "port":17891}),
+    ("172.18.58.239", None, {"host":"172.18.58.239", "port":17891}),
+    ("172.18.58.239", "7891", {"host":"172.18.58.239", "port":7891}),
+    ("172.18.58.239", "17892", {"host":"172.18.58.239", "port":17892}),
+])
+def test_state_reports_application_proxy_entry(client, monkeypatch, bind_ip, published_port, expected):
+    for name, value in (("PROXY_BIND_IP", bind_ip), ("PROXY_PORT", published_port)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    login(client)
+    client.app.state.manager.store.state["settings"]["proxy_port"] = 17891
+
+    state = client.get("/api/state").json()
+
+    assert state["proxy_address"] == expected
+    assert state["settings"]["proxy_port"] == 17891
+
+
 def test_subscription_secret_is_not_in_events_or_public_files(client):
     login(client)
     secret_url = "https://example.org/feed?token=private-test-token"

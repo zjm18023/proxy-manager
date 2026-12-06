@@ -261,7 +261,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/state", dependencies=[Depends(logged_in)])
     async def state():
-        return await manager.status()
+        snapshot = await manager.status()
+        snapshot["proxy_address"] = {
+            "host": os.environ.get("PROXY_BIND_IP") or "127.0.0.1",
+            "port": int(os.environ.get("PROXY_PORT") or snapshot["settings"]["proxy_port"]),
+        }
+        return snapshot
 
     @app.post("/api/subscriptions", dependencies=[Depends(logged_in)])
     async def add_subscription(payload: Subscription):
