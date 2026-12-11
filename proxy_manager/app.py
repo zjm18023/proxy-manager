@@ -328,6 +328,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             try:
                 await core.apply(store.state)
                 manager.applied, manager.error = True, ""
+                manager.reset_outlet_checks()
                 manager.event("代理服务已重新启动")
             except (ValueError, OSError):
                 manager.applied = False

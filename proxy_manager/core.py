@@ -210,9 +210,16 @@ class Core:
         await self.client.aclose()
 
     async def delay(self, name: str, url: str) -> int | None:
+        path = f"/proxies/{quote(name, safe='')}"
         try:
-            result = await self.request("GET", f"/proxies/{quote(name, safe='')}/delay",
-                                        params={"url": url, "timeout": 5000, "expected": "200/204"}, timeout=7)
-            return result.get("delay") or None
+            await self.request("GET", f"{path}/delay",
+                               params={"url": url, "timeout": 5000, "expected": "200/204"}, timeout=7)
+            # The delay endpoint can return a duration even when the status code did not match.
+            proxy = await self.request("GET", path, timeout=2)
+            probe = proxy.get("extra", {}).get(url, {})
+            history = probe.get("history", [])
+            if probe.get("alive") and history:
+                return history[-1].get("delay") or None
         except httpx.HTTPError:
-            return None
+            pass
+        return None

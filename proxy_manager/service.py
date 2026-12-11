@@ -7,13 +7,19 @@ import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import httpx
 
 from .core import Core, inventory
 from .store import Store
 from .subscriptions import REGIONS, fetch_subscription
-from .routing import PrimaryPreference, resolve_node
+from .routing import PrimaryPreference, last_probe, resolve_node
+
+
+OUTLET_CHECK_INTERVAL = 5
+OUTLET_RETRY_DELAY = 2
+BACKUP_BATCH_SIZE = 3
 
 
 def now() -> str:
@@ -35,8 +41,10 @@ class Manager:
         self.syncing = False
         self.applying = False
         self.routing_task: asyncio.Task | None = None
+        self.outlet_task: asyncio.Task | None = None
         self.preference = PrimaryPreference()
         self.routing_state: dict = {}
+        self.reset_outlet_checks()
 
     def event(self, message: str, level: str = "info"):
         self.events.appendleft({"time": now(), "message": message, "level": level})
@@ -51,9 +59,10 @@ class Manager:
             self.event(self.error, "error")
         self.scheduler = asyncio.create_task(self._schedule())
         self.routing_task = asyncio.create_task(self._route_loop())
+        self.outlet_task = asyncio.create_task(self._outlet_loop())
 
     async def close(self):
-        for task in [self.scheduler, self.routing_task, self.test_task]:
+        for task in [self.outlet_task, self.scheduler, self.routing_task, self.test_task]:
             if task:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -83,9 +92,11 @@ class Manager:
             except OSError:
                 self.store.state = previous
                 await self.core.apply(previous)
+                self.reset_outlet_checks()
                 raise ValueError("配置保存失败，请检查数据目录是否可写") from None
             self.applied = True
             self.error = ""
+            self.reset_outlet_checks()
             old_settings, new_settings = previous["settings"], state["settings"]
             if (old_settings.get("selection_strategy"), old_settings.get("primary_subscription_id")) != (
                     new_settings.get("selection_strategy"), new_settings.get("primary_subscription_id")):
@@ -222,7 +233,8 @@ class Manager:
         if settings.get("selection_strategy") != "primary" or not self.core.running:
             return
         live = (await self.core.request("GET", "/proxies", timeout=3)).get("proxies", {})
-        decision = self.preference.choose(settings, self.store.state["subscriptions"], inventory(self.store.state), live)
+        decision = self.preference.choose(settings, self.store.state["subscriptions"], inventory(self.store.state),
+                                          live, self.outlet_results)
         branch = decision["branch"]
         previous = live.get("AUTO", {}).get("now")
         if previous != branch:
@@ -242,6 +254,138 @@ class Manager:
                     await self._reconcile_primary()
             except httpx.HTTPError:
                 self.routing_state["error"] = "线路状态暂时无法确认，正在重新检查"
+
+    def reset_outlet_checks(self):
+        self.outlet_results: dict[str, tuple[int, float]] = {}
+        self.outlet_last_check: tuple[str, int, float] | None = None
+        self.outlet_switched_at: float | None = None
+        self.exhausted_outlet: str | None = None
+
+    async def _core_outlet(self, group: str = "OUTBOUND") -> str | None:
+        current = group
+        for _ in range(3):
+            proxy = await self.core.request("GET", f"/proxies/{current}", timeout=2)
+            current = proxy.get("now")
+            if current not in {"AUTO", "PRIMARY", "BACKUP"}:
+                return current
+        return None
+
+    async def _outlet_loop(self):
+        while True:
+            started = time.monotonic()
+            try:
+                await self._check_outlet()
+            except httpx.HTTPError:
+                pass  # A controller failure is retried on the next cycle.
+            await asyncio.sleep(max(0, OUTLET_CHECK_INTERVAL - (time.monotonic() - started)))
+
+    async def _check_outlet(self):
+        state = self.store.state
+        if state["selected"] != "AUTO" or not self.applied or not self.core.running or self.applying:
+            return
+        observations = self.outlet_results
+        current = await self._core_outlet()
+        if not current or current == "REJECT":
+            return
+        settings = state["settings"]
+        url = settings["test_url"]
+        # Mihomo keys probe history by URL. The fragment stays local to the client.
+        probe_url = f"{url}#proxy-manager-outlet"
+
+        def current_config():
+            return self.store.state is state and self.outlet_results is observations and not self.applying
+
+        async def probe(name):
+            delay = await self.core.delay(name, probe_url)
+            return delay or 0, time.time()
+
+        delay, checked = await probe(current)
+        retry_at = time.monotonic() + OUTLET_RETRY_DELAY
+        if not current_config():
+            return
+        if delay:
+            self.exhausted_outlet = None
+            self.outlet_last_check = current, delay, checked
+        if self.outlet_switched_at is not None:
+            natural = await self._core_outlet("AUTO")
+            if natural and natural != "REJECT" and (natural != current or delay):
+                proxy = await self.core.request("GET", f"/proxies/{quote(natural, safe='')}", timeout=2)
+                natural_delay, seen = last_probe(proxy, url)
+                async with self.lock:
+                    if not current_config():
+                        return
+                    latest = observations.get(natural, (0, 0))[1]
+                    if (natural_delay and seen and seen > max(self.outlet_switched_at or 0, latest)
+                            and await self._core_outlet("AUTO") == natural):
+                        await self.core.request("PUT", "/proxies/OUTBOUND", json={"name": "AUTO"})
+                        self.outlet_switched_at = None
+                        return
+        if delay or self.exhausted_outlet == current:
+            return
+        self.exhausted_outlet = None
+
+        live = (await self.core.request("GET", "/proxies", timeout=3)).get("proxies", {})
+        if not current_config() or resolve_node(live) != current:
+            return
+        candidates = [node for node in inventory(state) if node["eligible"]]
+        nodes = [node for node in candidates if node["core_name"] != current]
+        primary_id = settings.get("primary_subscription_id") if settings.get("selection_strategy") == "primary" else None
+        prefer_primary = not (
+            self.preference.needs_recovery and live.get("AUTO", {}).get("now") == "BACKUP"
+            and any(node["core_name"] == current and node["subscription_id"] != primary_id for node in candidates)
+        )
+        cutoff = time.time() - settings["test_interval"]
+
+        def priority(node):
+            sample, seen = last_probe(live.get(node["core_name"], {}), url)
+            lower_tier = bool(primary_id) and (node["subscription_id"] == primary_id) != prefer_primary
+            return (lower_tier,
+                    not (sample and seen and seen >= cutoff), sample or float("inf"))
+
+        nodes.sort(key=priority)
+
+        async def retry():
+            await asyncio.sleep(max(0, retry_at - time.monotonic()))
+            return await probe(current)
+
+        async def probe_batch(batch):
+            return await asyncio.gather(*(probe(node["core_name"]) for node in batch))
+
+        retry_result, samples = await asyncio.gather(retry(), probe_batch(nodes[:BACKUP_BATCH_SIZE]))
+        if not current_config():
+            return
+        if retry_result[0]:
+            self.outlet_last_check = current, *retry_result
+            return
+
+        tested = {current: retry_result}
+        for offset in range(0, len(nodes), BACKUP_BATCH_SIZE):
+            batch = nodes[offset:offset + BACKUP_BATCH_SIZE]
+            if offset:
+                if not current_config() or await self._core_outlet() != current:
+                    return
+                samples = await probe_batch(batch)
+            if not current_config():
+                return
+            tested.update((node["core_name"], sample) for node, sample in zip(batch, samples))
+            available = [node for node, sample in zip(batch, samples) if sample[0]]
+            if available:
+                chosen = min(available, key=lambda node: (priority(node)[0], tested[node["core_name"]][0]))
+                break
+        else:
+            chosen = None
+
+        async with self.lock:
+            if not current_config() or await self._core_outlet() != current:
+                return
+            if chosen:
+                await self.core.request("PUT", "/proxies/OUTBOUND", json={"name": chosen["core_name"]})
+                self.outlet_switched_at = time.time()
+                self.event(f"当前节点检测失败，已自动切换到“{chosen['name']}”")
+            else:
+                self.exhausted_outlet = current
+                self.event("当前节点检测失败，暂时没有可用的备用节点", "warning")
+            observations.update(tested)
 
     async def override(self, identifier: str, payload: dict):
         async with self.lock:
@@ -275,9 +419,11 @@ class Manager:
                 except OSError:
                     self.store.state = previous
                     await self.core.apply(previous)
+                    self.reset_outlet_checks()
                     raise ValueError("选择保存失败，已恢复之前的出口") from None
             except httpx.HTTPError:
                 raise ValueError("节点切换失败，请检查代理服务状态") from None
+            self.reset_outlet_checks()
             self.event("已启用自动选择" if not node else f"已选择节点“{node['name']}”")
 
     async def start_tests(self, identifier: str | None):
@@ -325,6 +471,15 @@ class Manager:
             # Per-URL history reflects this probe's actual health and records failed probes as zero.
             history = probe.get("history", []) if isinstance(probe, dict) else proxy.get("history", [])
             check = self.health.get(node["id"])
+            sample = self.outlet_results.get(node["core_name"])
+            if self.outlet_last_check and self.outlet_last_check[0] == node["core_name"]:
+                recent = self.outlet_last_check[1:]
+                if not sample or recent[1] > sample[1]:
+                    sample = recent
+            if sample:
+                timestamp = datetime.fromtimestamp(sample[1], timezone.utc).isoformat()
+                if not check or timestamp > check["checked_at"]:
+                    check = {"delay": sample[0] or None, "checked_at": timestamp}
             # Prefer the newest result, including automatic tests performed by mihomo.
             if history:
                 last = history[-1]
@@ -376,6 +531,7 @@ class Manager:
                     async with self.lock:
                         await self.core.apply(self.store.state)
                         self.applied, self.error = True, ""
+                        self.reset_outlet_checks()
                         self.event("代理服务已恢复运行")
                 interval = self.store.state["settings"]["refresh_hours"] * 3600
                 due = [s["id"] for s in self.store.state["subscriptions"] if s["enabled"]

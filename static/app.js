@@ -106,7 +106,7 @@ function requestDrawerClose() {
 }
 
 function selectionPolicyMarkup() {
-  return `<section class="selection-policy" aria-label="节点选择策略"><div class="selection-policy-heading"><div><span class="eyebrow">ROUTING POLICY</span><h2><span id="selection-mode" class="mode-badge"></span><span>节点选择策略</span></h2></div><a href="#settings" class="policy-settings">调整检测设置 ${icon("settings")}</a></div><p id="selection-rule"></p><p id="selection-tier-description" class="tier-description" hidden></p><dl class="policy-facts"><div><dt>自动检测间隔</dt><dd id="selection-interval"></dd></div><div><dt>故障处理</dt><dd id="selection-failover"></dd></div><div><dt>当前节点最近检测</dt><dd id="selection-last-check"></dd></div></dl><div class="policy-target"><span>检测地址</span><code id="selection-test-url"></code><span>HTTP 200 / 204 · 超时 5 秒</span></div><details class="policy-details"><summary>查看自动选择规则与切换说明</summary><ol><li id="selection-source-rule">只使用已启用订阅中，未被地区、关键词或手动停用规则排除的候选节点。</li><li>按检测地址的连通性和延迟择优，设置 50ms 切换容差，减少延迟小幅波动造成的切换。</li><li>周期检测发现当前节点不可达后重新选路；连接被拒绝或短时间多次建连失败也可能触发提前复检。不会保证每次失败请求都能立即换节点重试。</li><li>手动指定节点时保持固定；没有可用节点时请求可能失败，不会改为直连。出口变更作用于新连接，已有长连接不会自动迁移。</li></ol><p>检测通过表示检测地址可达，不保证生图等业务可用；业务返回 403 / 429 等状态不等于节点连接失败。页面状态每 5 秒刷新，自动检测间隔以此处设置为准。</p></details></section>`;
+  return `<section class="selection-policy" aria-label="节点选择策略"><div class="selection-policy-heading"><div><span class="eyebrow">ROUTING POLICY</span><h2><span id="selection-mode" class="mode-badge"></span><span>节点选择策略</span></h2></div><a href="#settings" class="policy-settings">调整检测设置 ${icon("settings")}</a></div><p id="selection-rule"></p><p id="selection-tier-description" class="tier-description" hidden></p><dl class="policy-facts"><div><dt>全体候选检测间隔</dt><dd id="selection-interval"></dd></div><div><dt>故障处理</dt><dd id="selection-failover"></dd></div><div><dt>当前节点最近检测</dt><dd id="selection-last-check"></dd></div></dl><div class="policy-target"><span>检测地址</span><code id="selection-test-url"></code><span>HTTP 200 / 204 · 超时 5 秒</span></div><details class="policy-details"><summary>查看自动选择规则与切换说明</summary><ol><li id="selection-source-rule">只使用已启用订阅中，未被地区、关键词或手动停用规则排除的候选节点。</li><li>按检测地址的连通性和延迟择优，设置 50ms 切换容差，减少延迟小幅波动造成的切换。</li><li>自动模式每 5 秒检测当前出口。首次失败后约 2 秒复测，同时最多验证 3 个备用节点；确认故障后切到可用节点，首批不可用时继续分批检测。</li><li>手动指定节点时保持固定；没有可用节点时请求可能失败，不会改为直连。出口变更作用于新连接，已有长连接不会自动迁移。</li></ol><p>检测通过表示检测地址可达，不保证生图等业务可用；业务返回 403 / 429 等状态不等于节点连接失败。页面状态每 5 秒刷新，全体候选检测间隔可在连接设置中调整。</p></details></section>`;
 }
 
 function renderSelectionStatus() {
@@ -154,7 +154,7 @@ function renderSelectionStatus() {
   $("#selection-tier-description").textContent = `${sourceLabel}${auto && reasons[routing.reason] ? ` · ${reasons[routing.reason]}` : ""}。${auto ? "主订阅恢复后，连续通过两轮检测再回切；备用也不可用时优先恢复已可用的主线路。" : "主订阅优先策略将在启用自动选择后应用。"}`;
   $("#selection-source-rule").textContent = priority ? "先执行地区、关键词和停用规则；主订阅内择优，主订阅无可用节点时使用备用。所有候选节点持续检测，恢复后通过两轮检测再回切。" : "只使用已启用订阅中，未被地区、关键词或手动停用规则排除的候选节点，全部订阅按检测结果择优。";
   $("#selection-interval").textContent = intervalText(state.settings.test_interval);
-  $("#selection-failover").textContent = auto ? (priority ? "主失效切备用 · 恢复稳定后回切" : "检测不可达后重新选路") : "保持指定节点，不自动切换";
+  $("#selection-failover").textContent = auto ? (priority ? "每 5 秒检测出口 · 主失效切备用" : "每 5 秒检测出口 · 确认故障后切换") : "保持指定节点，不自动切换";
   $("#selection-last-check").textContent = current?.checked_at ? timeText(current.checked_at) : "尚无检测结果";
   $("#selection-test-url").textContent = state.settings.test_url;
 }
@@ -378,7 +378,21 @@ function endpoint(scheme) {
 
 function renderSettings() {
   const s = state.settings;
-  $("#content").innerHTML = `<div class="layout-split"><section class="panel"><div class="panel-head"><div><h2>代理入口与更新</h2><p>HTTP 和 SOCKS5 共用同一端口，应用切换出口时无需修改地址。</p></div></div><form id="settings-form" class="panel-body" autocomplete="off"><div class="form-grid"><div><label for="proxy-port">代理端口</label><input type="number" id="proxy-port" value="${s.proxy_port}" min="1024" max="65535" required></div><div><label for="refresh-hours">订阅更新间隔（小时）</label><input type="number" id="refresh-hours" value="${s.refresh_hours}" min="1" max="720" required></div></div><div class="form-block"><label for="test-url">连通性检测地址</label><input type="url" id="test-url" value="${escapeHtml(s.test_url)}" required><p>以 HTTP 200 / 204 为成功。检测可达不代表特定应用一定接受该节点。</p></div><div class="form-block"><label for="test-interval">自动检测间隔（秒）</label><input type="number" id="test-interval" value="${s.test_interval}" min="60" max="86400" required></div><div class="form-block"><label class="check-row"><input type="checkbox" id="allow-lan" ${s.allow_lan ? "checked" : ""}>允许其他机器连接此代理</label><p>开启后需填写允许访问的 IP。账号和密码同时留空时无需认证；填写账号时，密码至少 10 位。管理页面的访问地址由启动配置决定。</p></div><div class="form-grid"><div><label for="proxy-username">代理账号（可选）</label><input id="proxy-username" name="proxy-access-username" value="${escapeHtml(s.proxy_username)}" maxlength="80" autocomplete="off"></div><div><label for="proxy-password">代理密码（可选）</label><input type="password" id="proxy-password" name="proxy-access-password" value="${escapeHtml(s.proxy_password)}" maxlength="128" autocomplete="new-password"></div></div><div class="form-block"><label for="allowed-ips">允许访问的 IP / 网段</label><textarea id="allowed-ips" placeholder="每行一个，例如 192.168.1.0/24">${escapeHtml(s.allowed_ips.join("\n"))}</textarea><p>仅在允许其他机器连接时生效。Docker 部署时，请填写实际 Docker 网关或应用容器的来源 IP / 网段。</p></div><div class="form-bottom"><p id="dirty-note">保存后立即生效。</p><button type="submit" class="primary">保存并应用设置</button></div></form></section><aside><section class="panel"><div class="panel-body"><h2>连接你的应用</h2><p class="muted">将以下地址填入应用的代理设置。</p>${["http","socks5"].map((scheme) => `<div class="code-box"><code>${scheme}://${s.proxy_username ? "账号:密码@" : ""}${escapeHtml(proxyAddress())}</code><button data-action="copy-${scheme}">复制</button></div>`).join("")}<p class="field-note">账号和密码均留空时，应用只需填写代理地址；设置认证后，复制地址会包含账号与密码。请确认应用可访问此入口，并在连接设置中允许对应来源。</p></div></section><section class="panel"><div class="panel-body"><h2>代理服务</h2><p class="muted">重新启动不会清除订阅或筛选配置，进行中的连接可能中断。</p><button data-action="restart-core">重新启动服务</button></div></section></aside></div>`;
+  const testPresets = [
+    {name: "Cloudflare", url: "https://cp.cloudflare.com/generate_204"},
+    {name: "ChatGPT", url: "https://chatgpt.com/"},
+  ];
+  const testAddressFields = `<div class="form-block" id="test-address-fields">
+    <div class="form-grid">
+      <div><label for="test-target">检测目标</label><select id="test-target">
+        ${testPresets.map(({url,name}) => `<option value="${escapeHtml(url)}">${escapeHtml(name)}</option>`).join("")}
+        <option value="">自定义地址</option>
+      </select></div>
+      <div><label for="test-url">检测地址</label><input type="url" id="test-url" maxlength="2048" placeholder="https://api.example.com/healthz" aria-describedby="test-url-note" required></div>
+    </div>
+    <p id="test-url-note">通过节点发送 HEAD 请求，以 HTTP 200 或 204 为成功。</p>
+  </div>`;
+  $("#content").innerHTML = `<div class="layout-split"><section class="panel"><div class="panel-head"><div><h2>代理入口与更新</h2><p>HTTP 和 SOCKS5 共用同一端口，应用切换出口时无需修改地址。</p></div></div><form id="settings-form" class="panel-body" autocomplete="off"><div class="form-grid"><div><label for="proxy-port">代理端口</label><input type="number" id="proxy-port" value="${s.proxy_port}" min="1024" max="65535" required></div><div><label for="refresh-hours">订阅更新间隔（小时）</label><input type="number" id="refresh-hours" value="${s.refresh_hours}" min="1" max="720" required></div></div>${testAddressFields}<div class="form-block"><label for="test-interval">自动检测间隔（秒）</label><input type="number" id="test-interval" value="${s.test_interval}" min="60" max="86400" required></div><div class="form-block"><label class="check-row"><input type="checkbox" id="allow-lan" ${s.allow_lan ? "checked" : ""}>允许其他机器连接此代理</label><p>开启后需填写允许访问的 IP。账号和密码同时留空时无需认证；填写账号时，密码至少 10 位。管理页面的访问地址由启动配置决定。</p></div><div class="form-grid"><div><label for="proxy-username">代理账号（可选）</label><input id="proxy-username" name="proxy-access-username" value="${escapeHtml(s.proxy_username)}" maxlength="80" autocomplete="off"></div><div><label for="proxy-password">代理密码（可选）</label><input type="password" id="proxy-password" name="proxy-access-password" value="${escapeHtml(s.proxy_password)}" maxlength="128" autocomplete="new-password"></div></div><div class="form-block"><label for="allowed-ips">允许访问的 IP / 网段</label><textarea id="allowed-ips" placeholder="每行一个，例如 192.168.1.0/24">${escapeHtml(s.allowed_ips.join("\n"))}</textarea><p>仅在允许其他机器连接时生效。Docker 部署时，请填写实际 Docker 网关或应用容器的来源 IP / 网段。</p></div><div class="form-bottom"><p id="dirty-note">保存后立即生效。</p><button type="submit" class="primary">保存并应用设置</button></div></form></section><aside><section class="panel"><div class="panel-body"><h2>连接你的应用</h2><p class="muted">将以下地址填入应用的代理设置。</p>${["http","socks5"].map((scheme) => `<div class="code-box"><code>${scheme}://${s.proxy_username ? "账号:密码@" : ""}${escapeHtml(proxyAddress())}</code><button data-action="copy-${scheme}">复制</button></div>`).join("")}<p class="field-note">账号和密码均留空时，应用只需填写代理地址；设置认证后，复制地址会包含账号与密码。请确认应用可访问此入口，并在连接设置中允许对应来源。</p></div></section><section class="panel"><div class="panel-body"><h2>代理服务</h2><p class="muted">重新启动不会清除订阅或筛选配置，进行中的连接可能中断。</p><button data-action="restart-core">重新启动服务</button></div></section></aside></div>`;
   const settingsForm = $("#settings-form");
   const commonFields = $(".form-grid",settingsForm);
   commonFields.classList.add("settings-grid");
@@ -393,7 +407,21 @@ function renderSettings() {
     details.append(summary,body);
     $(".form-bottom",settingsForm).before(details);
   };
-  makeDisclosure("连通性检测地址",[$("#test-url").closest(".form-block")]);
+  makeDisclosure("连通性检测地址",[$("#test-address-fields")]);
+  const testTarget = $("#test-target"), testUrl = $("#test-url");
+  const savedPreset = testPresets.some(({url}) => url === s.test_url);
+  let customTestUrl = savedPreset ? "" : s.test_url;
+  testTarget.value = savedPreset ? s.test_url : "";
+  const updateTestAddress = () => {
+    testUrl.value = testTarget.value || customTestUrl;
+    testUrl.readOnly = Boolean(testTarget.value);
+  };
+  updateTestAddress();
+  testTarget.addEventListener("change", () => {
+    if (!testUrl.readOnly) customTestUrl = testUrl.value;
+    updateTestAddress();
+  });
+  testUrl.addEventListener("invalid", () => { testUrl.closest("details").open = true; });
   makeDisclosure(`其他机器访问与认证${s.allow_lan ? " · 已开启" : ""}`,[$("#allow-lan").closest(".form-block"),$("#proxy-username").closest(".form-grid"),$("#allowed-ips").closest(".form-block")],s.allow_lan);
   const settingsAside = $("#content .layout-split > aside");
   const servicePanel = $$(".panel",settingsAside)[1];

@@ -4,7 +4,7 @@ import copy
 import pytest
 import yaml
 
-from proxy_manager.core import build_config, inventory
+from proxy_manager.core import Core, build_config, inventory
 from proxy_manager.service import Manager
 from proxy_manager.store import Store
 
@@ -123,27 +123,65 @@ def test_excluded_manual_selection_returns_to_auto(tmp_path):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("url", [
+    "https://chatgpt.com/",
+    "https://api.example.com/healthz",
+])
+def test_probe_uses_saved_address(tmp_path, url):
+    async def scenario():
+        store = Store(tmp_path)
+        manager = Manager(store, StubCore())
+        await manager.save_settings(store.state["settings"] | {"test_url": url})
+        assert Store(tmp_path).state["settings"]["test_url"] == url
+        group = yaml.safe_load(build_config(store.state, 9091))["proxy-groups"][0]
+        assert group["url"] == url
+        assert group["expected-status"] == "200/204"
+
+    asyncio.run(scenario())
+
+
 def test_failed_http_probe_is_not_available_even_with_aggregate_latency(tmp_path):
     async def scenario():
         store = Store(tmp_path)
         store.state["subscriptions"] = [source()]
         node = inventory(store.state)[0]
         timestamp = "2026-10-15T10:00:00+08:00"
-        url = store.state["settings"]["test_url"]
+        url = "https://chatgpt.com/"
+        store.state["settings"]["test_url"] = url
+        probe = {"alive": False, "history": [{"time": timestamp, "delay": 0}]}
+        proxy = {"alive": True, "history": [{"time": timestamp, "delay": 30}], "extra": {url: probe}}
 
         class ReportingCore(StubCore):
             running = True
+            delay = Core.delay
 
             async def request(self, method, path, **kwargs):
+                if path.endswith("/delay"):
+                    assert kwargs["params"]["url"] == url
+                    assert kwargs["params"]["expected"] == "200/204"
+                    return {"delay": 30}
+                if path != "/proxies":
+                    return proxy
                 return {"proxies":{
-                    node["core_name"]:{
-                        "alive":True, "history":[{"time":timestamp,"delay":30}],
-                        "extra":{url:{"alive":False,"history":[{"time":timestamp,"delay":0}]}},
-                    },
+                    node["core_name"]:proxy,
                     "OUTBOUND":{"now":"AUTO"}, "AUTO":{"now":node["core_name"]},
                 }}
 
-        result = await Manager(store, ReportingCore()).status()
+        manager = Manager(store, ReportingCore())
+        await manager.save_settings(store.state["settings"].copy())
+        result = await manager.status()
+        assert result["nodes"][0]["status"] == "unavailable"
+
+        await manager.start_tests(node["id"])
+        await manager.test_task
+        result = await manager.status()
         assert result["nodes"][0]["status"] == "unavailable"
         assert result["nodes"][0]["delay"] is None
+
+        probe.update(alive=True, history=[{"time": timestamp, "delay": 30}])
+        await manager.start_tests(node["id"])
+        await manager.test_task
+        result = await manager.status()
+        assert result["nodes"][0]["status"] == "available"
+        assert result["nodes"][0]["delay"] == 30
     asyncio.run(scenario())

@@ -4,6 +4,20 @@ from __future__ import annotations
 from datetime import datetime
 
 
+def last_probe(proxy: dict, url: str) -> tuple[int | None, float | None]:
+    result = proxy.get("extra", {}).get(url, {})
+    history = result.get("history", [])
+    if not history:
+        return None, None
+    last = history[-1]
+    delay = last.get("delay") or 0
+    try:
+        checked = datetime.fromisoformat(last["time"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, ValueError):
+        checked = None
+    return (delay if result.get("alive", bool(delay)) else 0), checked
+
+
 class PrimaryPreference:
     required_successes = 2
 
@@ -13,7 +27,8 @@ class PrimaryPreference:
         self.recovery_since: float | None = None
         self.successes = 0
 
-    def choose(self, settings: dict, subscriptions: list[dict], nodes: list[dict], live: dict) -> dict:
+    def choose(self, settings: dict, subscriptions: list[dict], nodes: list[dict], live: dict,
+               observed: dict[str, tuple[int, float]] | None = None) -> dict:
         primary_id, url = settings["primary_subscription_id"], settings["test_url"]
         key = (primary_id, url)
         if self.key != key:
@@ -24,17 +39,12 @@ class PrimaryPreference:
         backup = [node for node in candidates if node["subscription_id"] != primary_id]
 
         def probe(node):
-            result = live.get(node["core_name"], {}).get("extra", {}).get(url, {})
-            history = result.get("history", [])
-            if not history:
-                return None, None
-            last = history[-1]
-            healthy = result.get("alive", bool(last.get("delay"))) and bool(last.get("delay"))
-            try:
-                checked = datetime.fromisoformat(last["time"].replace("Z", "+00:00")).timestamp()
-            except (KeyError, ValueError):
-                checked = None
-            return healthy, checked
+            name = node["core_name"]
+            delay, checked = last_probe(live.get(name, {}), url)
+            sample = observed.get(name) if observed else None
+            if sample and (checked is None or sample[1] > checked):
+                delay, checked = sample
+            return (None if delay is None else bool(delay)), checked
 
         primary_probes = [probe(node) for node in primary]
         backup_healthy = any(probe(node)[0] for node in backup)
